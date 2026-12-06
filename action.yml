@@ -1,13 +1,12 @@
 name: app-deploy
-description: Deploys or rolls back a Docker app by running app-deploy on its server over SSH.
+description: Builds a Docker app's image and deploys it, or rolls it back, by running app-deploy on its server over SSH.
 author: alfatron-tr
 
 inputs:
-  project:
-    description: The app's directory in /opt/apps on the server.
-    required: true
   tag:
-    description: The image tag (sha-<commit>) or "rollback". Empty deploys the image of the commit the workflow runs on.
+    description: >-
+      Empty: build the image of the commit the workflow runs on (unless it exists) and deploy it.
+      An image tag (sha-<commit>) deploys that existing image; "rollback" goes back to the previous one.
     required: false
     default: ""
   server:
@@ -19,11 +18,40 @@ inputs:
   known-hosts:
     description: The server's known_hosts line(s), which SSH checks the server's identity against.
     required: true
+  project:
+    description: The app's directory in /opt/apps on the server. Default the repository's name.
+    required: false
+    default: ""
+  build:
+    description: Set to false when the workflow builds and pushes the image itself.
+    required: false
+    default: "true"
+  dockerfile:
+    description: The Dockerfile to build.
+    required: false
+    default: docker/prod/Dockerfile
+  context:
+    description: The build context.
+    required: false
+    default: .
+  build-args:
+    description: Build arguments, one NAME=value per line.
+    required: false
+    default: ""
+  build-secrets:
+    description: Build secrets, one id=value per line (RUN --mount=type=secret,id=… in the Dockerfile).
+    required: false
+    default: ""
+  token:
+    description: The token that pushes the image to ghcr.io; it needs the packages:write permission.
+    required: false
+    default: ${{ github.token }}
 
 runs:
   using: composite
   steps:
-    - name: Deploy
+    - name: Check the inputs
+      id: release
       shell: bash
       env:
         PROJECT: ${{ inputs.project }}
@@ -31,18 +59,89 @@ runs:
         SERVER: ${{ inputs.server }}
         SSH_KEY: ${{ inputs.private-key }}
         KNOWN_HOSTS: ${{ inputs.known-hosts }}
+        BUILD: ${{ inputs.build }}
       run: |
         set -euo pipefail
         error() { echo "::error::$*"; exit 1; }
 
-        TAG="${TAG:-sha-${GITHUB_SHA::7}}"
+        PROJECT="${PROJECT:-${GITHUB_REPOSITORY#*/}}"
+        needs_build=false
+        if [ -z "$TAG" ]; then
+            TAG="sha-${GITHUB_SHA::7}"
+            [ "$BUILD" = false ] || needs_build=true
+        fi
 
         # ssh hands the command to the server's shell, so only plain names get through.
         [[ $PROJECT =~ ^[a-z0-9][a-z0-9.-]*$ ]] || error "Invalid project: $PROJECT"
         [[ $TAG =~ ^(sha-[0-9a-f]{7,40}|rollback)$ ]] || error "Invalid tag: $TAG (expected sha-<commit> or rollback)"
+        [ -n "$SERVER" ] || error "server is empty: set the APP_DEPLOY_SERVER variable"
         [[ $SERVER =~ ^[a-z0-9_.-]+@[a-zA-Z0-9.:-]+$ ]] || error "Invalid server: $SERVER (expected user@host)"
-        [ -n "$SSH_KEY" ] || error "private-key is empty: set the secret it is read from (APP_DEPLOY_SSH_KEY)"
+        [ -n "$SSH_KEY" ] || error "private-key is empty: set the APP_DEPLOY_SSH_KEY secret"
         [ -n "$KNOWN_HOSTS" ] || error "known-hosts is empty: set the SSH_KNOWN_HOSTS variable"
+
+        {
+            echo "project=$PROJECT"
+            echo "tag=$TAG"
+            echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:$TAG"
+            echo "build=$needs_build"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Log in to GitHub Container Registry
+      if: steps.release.outputs.build == 'true'
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ inputs.token }}
+
+    - name: Check whether the image exists
+      id: existing
+      if: steps.release.outputs.build == 'true'
+      shell: bash
+      env:
+        IMAGE: ${{ steps.release.outputs.image }}
+      run: |
+        if docker buildx imagetools inspect "$IMAGE" > /dev/null 2>&1; then
+            echo "$IMAGE is already built"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Checkout code
+      if: steps.release.outputs.build == 'true' && steps.existing.outputs.found != 'true'
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Set up Docker Buildx
+      if: steps.release.outputs.build == 'true' && steps.existing.outputs.found != 'true'
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    - name: Build and push
+      if: steps.release.outputs.build == 'true' && steps.existing.outputs.found != 'true'
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: ${{ inputs.context }}
+        file: ${{ inputs.dockerfile }}
+        push: true
+        tags: ${{ steps.release.outputs.image }}
+        labels: |
+          org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          org.opencontainers.image.revision=${{ github.sha }}
+        build-args: ${{ inputs.build-args }}
+        secrets: ${{ inputs.build-secrets }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+
+    - name: Deploy
+      shell: bash
+      env:
+        PROJECT: ${{ steps.release.outputs.project }}
+        TAG: ${{ steps.release.outputs.tag }}
+        SERVER: ${{ inputs.server }}
+        SSH_KEY: ${{ inputs.private-key }}
+        KNOWN_HOSTS: ${{ inputs.known-hosts }}
+      run: |
+        set -euo pipefail
 
         dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/app-deploy.XXXXXX")
         trap 'rm -rf "$dir"' EXIT
