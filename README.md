@@ -41,18 +41,24 @@ jobs:
 | `private-key` | yes | The deploy user's private SSH key. |
 | `known-hosts` | yes | The server's `known_hosts` line(s). SSH refuses to connect to a server whose key isn't listed. |
 
-## One-time setup per organization
+## Setup
 
-Set these under the organization's *Settings → Secrets and variables → Actions*, so every repository can
-use them:
+Each repository that deploys needs:
 
 - **Secret `PRIVATE_KEY`:** the deploy user's private key.
-- **Variable `SSH_KNOWN_HOSTS`:** the servers' host keys, one line per server, like
-  `203.0.113.10 ssh-ed25519 AAAA…`. Copy the line from a computer that already connects to the server
-  (`ssh-keygen -F 203.0.113.10`), or build it on the server:
-  `echo "203.0.113.10 $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"`.
-  The host in the line must match the host in `server`. Update the line if the server's host keys change
-  (for example after a reinstall): until then, deploys fail with "Host key verification failed".
+- **Variable `SSH_KNOWN_HOSTS`:** the server's host key, as a line like `203.0.113.10 ssh-ed25519 AAAA…`.
+  Copy it from a computer that already connects to the server (`ssh-keygen -F 203.0.113.10`), or build it
+  on the server: `echo "203.0.113.10 $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"`.
+  The host in the line must match the host in `server`. Update it if the server's host keys change (for
+  example after a reinstall): until then, deploys fail with "Host key verification failed".
+
+```bash
+gh secret set PRIVATE_KEY -R <owner>/<repo> < <private key file>
+gh variable set SSH_KNOWN_HOSTS -R <owner>/<repo> --body "<host> <key type> <key>"
+```
+
+On a paid GitHub plan they can be set once as organization secret and variable instead, limited to
+private repositories. On GitHub Free, private repositories can't use organization secrets or variables.
 
 ## What it does
 
