@@ -1,0 +1,56 @@
+name: app-deploy
+description: Deploys or rolls back a Docker app by running app-deploy on its server over SSH.
+author: alfatron-tr
+
+inputs:
+  project:
+    description: The app's directory in /opt/apps on the server.
+    required: true
+  tag:
+    description: The image tag (sha-<commit>) or "rollback". Empty deploys the image of the commit the workflow runs on.
+    required: false
+    default: ""
+  server:
+    description: The deploy user and server, e.g. deployer@203.0.113.10.
+    required: true
+  private-key:
+    description: The deploy user's private SSH key.
+    required: true
+  known-hosts:
+    description: The server's known_hosts line(s), which SSH checks the server's identity against.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Deploy
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+        TAG: ${{ inputs.tag }}
+        SERVER: ${{ inputs.server }}
+        PRIVATE_KEY: ${{ inputs.private-key }}
+        KNOWN_HOSTS: ${{ inputs.known-hosts }}
+      run: |
+        set -euo pipefail
+        error() { echo "::error::$*"; exit 1; }
+
+        TAG="${TAG:-sha-${GITHUB_SHA::7}}"
+
+        # ssh hands the command to the server's shell, so only plain names get through.
+        [[ $PROJECT =~ ^[a-z0-9][a-z0-9.-]*$ ]] || error "Invalid project: $PROJECT"
+        [[ $TAG =~ ^(sha-[0-9a-f]{7,40}|rollback)$ ]] || error "Invalid tag: $TAG (expected sha-<commit> or rollback)"
+        [[ $SERVER =~ ^[a-z0-9_.-]+@[a-zA-Z0-9.:-]+$ ]] || error "Invalid server: $SERVER (expected user@host)"
+        [ -n "$PRIVATE_KEY" ] || error "private-key is empty: set the PRIVATE_KEY secret"
+        [ -n "$KNOWN_HOSTS" ] || error "known-hosts is empty: set the SSH_KNOWN_HOSTS variable"
+
+        dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/app-deploy.XXXXXX")
+        trap 'rm -rf "$dir"' EXIT
+        install -m 600 /dev/null "$dir/key"
+        printf '%s\n' "${PRIVATE_KEY//$'\r'/}" > "$dir/key"
+        printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
+
+        echo "Deploying $PROJECT $TAG on ${SERVER#*@}"
+        ssh -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" \
+            "$SERVER" sudo /usr/local/sbin/app-deploy "$PROJECT" "$TAG"
