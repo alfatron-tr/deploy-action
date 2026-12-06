@@ -27,7 +27,7 @@ jobs:
           project: portal
           tag: ${{ inputs.tag }}
           server: deployer@203.0.113.10
-          private-key: ${{ secrets.PRIVATE_KEY }}
+          private-key: ${{ secrets.APP_DEPLOY_SSH_KEY }}
           known-hosts: ${{ vars.SSH_KNOWN_HOSTS }}
 ```
 
@@ -45,7 +45,7 @@ jobs:
 
 Each repository that deploys needs:
 
-- **Secret `PRIVATE_KEY`:** the deploy user's private key.
+- **Secret `APP_DEPLOY_SSH_KEY`:** the private SSH key the deploy user accepts (one per server).
 - **Variable `SSH_KNOWN_HOSTS`:** the server's host key, as a line like `203.0.113.10 ssh-ed25519 AAAA…`.
   Copy it from a computer that already connects to the server (`ssh-keygen -F 203.0.113.10`), or build it
   on the server: `echo "203.0.113.10 $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"`.
@@ -53,7 +53,7 @@ Each repository that deploys needs:
   example after a reinstall): until then, deploys fail with "Host key verification failed".
 
 ```bash
-gh secret set PRIVATE_KEY -R <owner>/<repo> < <private key file>
+gh secret set APP_DEPLOY_SSH_KEY -R <owner>/<repo> < <private key file>
 gh variable set SSH_KNOWN_HOSTS -R <owner>/<repo> --body "<host> <key type> <key>"
 ```
 

@@ -29,7 +29,7 @@ runs:
         PROJECT: ${{ inputs.project }}
         TAG: ${{ inputs.tag }}
         SERVER: ${{ inputs.server }}
-        PRIVATE_KEY: ${{ inputs.private-key }}
+        SSH_KEY: ${{ inputs.private-key }}
         KNOWN_HOSTS: ${{ inputs.known-hosts }}
       run: |
         set -euo pipefail
@@ -41,13 +41,13 @@ runs:
         [[ $PROJECT =~ ^[a-z0-9][a-z0-9.-]*$ ]] || error "Invalid project: $PROJECT"
         [[ $TAG =~ ^(sha-[0-9a-f]{7,40}|rollback)$ ]] || error "Invalid tag: $TAG (expected sha-<commit> or rollback)"
         [[ $SERVER =~ ^[a-z0-9_.-]+@[a-zA-Z0-9.:-]+$ ]] || error "Invalid server: $SERVER (expected user@host)"
-        [ -n "$PRIVATE_KEY" ] || error "private-key is empty: set the PRIVATE_KEY secret"
+        [ -n "$SSH_KEY" ] || error "private-key is empty: set the secret it is read from (APP_DEPLOY_SSH_KEY)"
         [ -n "$KNOWN_HOSTS" ] || error "known-hosts is empty: set the SSH_KNOWN_HOSTS variable"
 
         dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/app-deploy.XXXXXX")
         trap 'rm -rf "$dir"' EXIT
         install -m 600 /dev/null "$dir/key"
-        printf '%s\n' "${PRIVATE_KEY//$'\r'/}" > "$dir/key"
+        printf '%s\n' "${SSH_KEY//$'\r'/}" > "$dir/key"
         printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
 
         echo "Deploying $PROJECT $TAG on ${SERVER#*@}"
