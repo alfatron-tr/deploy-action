@@ -96,7 +96,9 @@ private repositories. On GitHub Free, private repositories can't use organizatio
 2. With an empty tag: logs in to ghcr.io, and unless the image exists, checks out the code and builds and
    pushes it (with the GitHub Actions build cache).
 3. Writes the key and the known hosts to a temporary directory, runs
-   `ssh <server> sudo /usr/local/sbin/app-deploy <project> <tag>`, and deletes the directory.
+   `ssh <server> sudo /usr/local/sbin/app-deploy <project> <tag>`, and deletes the directory. If the
+   deploy fails, the reason (app-deploy's last `app-deploy: …` line, or the SSH error) is also shown as an
+   error on the run's summary page.
 
 ## Releases
 

@@ -150,6 +150,16 @@ runs:
         printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
 
         echo "Deploying $PROJECT $TAG on ${SERVER#*@}"
-        ssh -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+        if ssh -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" \
-            "$SERVER" sudo /usr/local/sbin/app-deploy "$PROJECT" "$TAG"
+            "$SERVER" sudo /usr/local/sbin/app-deploy "$PROJECT" "$TAG" 2>&1 | tee "$dir/output"; then
+            exit 0
+        fi
+
+        # Show why on the run's summary page, not only at the end of the log: app-deploy's last
+        # "app-deploy: ..." line, or else the last line of output (e.g. an SSH error).
+        reason=$(grep '^app-deploy: ' "$dir/output" | tail -n 1 || true)
+        [ -n "$reason" ] || reason=$(grep -v '^[[:space:]]*$' "$dir/output" | tail -n 1 || true)
+        reason=${reason//'%'/'%25'}
+        echo "::error title=Deploy failed::${reason:-ssh failed without output}"
+        exit 1
